@@ -12,9 +12,18 @@ struct ServerOptions {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    init_tracing_opentelemetry::tracing_subscriber_ext::init_subscribers()?;
+    let otel_enabled = std::env::var("OTEL_ENABLED")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
 
-    let router = server::router();
+    if otel_enabled {
+        init_tracing_opentelemetry::tracing_subscriber_ext::init_subscribers()?;
+    }
+    else {
+        tracing_subscriber::fmt::init();
+    }
+
+    let router = server::router(otel_enabled);
 
     let options = ServerOptions::parse();
 
@@ -24,13 +33,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     axum::Server::bind(&address)
         .serve(router.into_make_service())
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(otel_enabled))
         .await?;
 
     Ok(())
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal(otel_enabled: bool) {
     let ctrl_c = async {
         tokio::signal::ctrl_c()
             .await
@@ -54,5 +63,7 @@ async fn shutdown_signal() {
     }
 
     tracing::info!("Signal received, starting graceful shutdown");
-    opentelemetry::global::shutdown_tracer_provider();
+    if otel_enabled {
+        opentelemetry::global::shutdown_tracer_provider();
+    }
 }
